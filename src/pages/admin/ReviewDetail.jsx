@@ -27,7 +27,7 @@ export default function ReviewDetail() {
       setReport(r);
       if (r) {
         // 读取教师工作台学生周报数据（近 7 日）
-        request('/teacher/weekly-reports/' + r.studentId).then(setWeekly).catch(() => {});
+        request('/teacher/weekly-reports/' + r.studentId + '/days').then(setWeekly).catch(() => {});
       }
     }).catch(() => {});
   }, [id]);

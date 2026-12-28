@@ -40,19 +40,31 @@ function QrCode({ size = 72 }) {
 // 汇总若干天的数据：照片缩略图、按频次排序的标签、按日期合并的评语段落
 function aggregate(days) {
   let photoTotal = 0;
-  const freq = {};
+  const photoUrls = [];
+  const dims = { knowledge: {}, reason: {}, habit: {} };
   const comments = [];
+  const add = (dimension, tag) => { dims[dimension][tag] = (dims[dimension][tag] || 0) + 1; };
   days.forEach((d) => {
     const dayComments = [];
     d.items.forEach((it) => {
-      photoTotal += it.photos;
-      it.tags.forEach((t) => { freq[t] = (freq[t] || 0) + 1; });
+      photoTotal += it.photos || 0;
+      (it.photoUrls || []).forEach((url) => photoUrls.push(url));
+      (it.tags || []).forEach((tag) => add('knowledge', tag));
+      (it.reasonTags || []).forEach((tag) => add('reason', tag));
+      (it.habitTags || []).forEach((tag) => add('habit', tag));
       if (it.comment) dayComments.push(it.comment.replace(/。?$/, ''));
     });
     if (dayComments.length) comments.push(d.date.replace(/ .*/, '') + '：' + dayComments.join('；'));
   });
-  const tags = Object.entries(freq).sort((a, b) => b[1] - a[1]); // 按记录频次从高到低
-  return { photoTotal, tags, commentParagraph: comments.join('。') + (comments.length ? '。' : '') };
+  const toEntries = (obj) => Object.entries(obj).sort((a, b) => b[1] - a[1]);
+  const toObjects = (obj) => toEntries(obj).map(([name, count]) => ({ name, count }));
+  return {
+    photoTotal: photoUrls.length || photoTotal,
+    photoUrls,
+    tags: toEntries(dims.knowledge),
+    dims: { knowledge: toObjects(dims.knowledge), reason: toObjects(dims.reason), habit: toObjects(dims.habit) },
+    commentParagraph: [...new Set(comments)].join('。') + (comments.length ? '。' : ''),
+  };
 }
 
 // 生成周报图 PNG 并保存到系统相册（网页端等价于下载到本地相册/下载目录）
@@ -74,7 +86,9 @@ function savePosterImage(name, subtitle, agg) {
   const photos = Math.min(agg.photoTotal, 9);
   const photoRows = Math.ceil(photos / cols);
   const commentLines = agg.commentParagraph ? wrapLines(agg.commentParagraph, W - pad * 2) : [];
-  const H = 200 + (photoRows ? photoRows * (thumbH + 12) : 0) + (agg.tags.length ? 120 : 0) + commentLines.length * 44 + 240;
+  const dimensionRows = Object.values(agg.dims).reduce((sum, rows) => sum + rows.length, 0);
+  const dimensionSections = Object.values(agg.dims).filter((rows) => rows.length).length;
+  const H = 200 + (photoRows ? photoRows * (thumbH + 12) : 0) + dimensionSections * 80 + dimensionRows * 52 + commentLines.length * 44 + 240;
   canvas.width = W; canvas.height = H;
   // 背景与头部
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
@@ -92,23 +106,24 @@ function savePosterImage(name, subtitle, agg) {
     ctx.fillStyle = '#9AA0B4'; ctx.font = '24px sans-serif'; ctx.fillText('作业图', x + thumb / 2, ty + thumbH / 2 + 8);
   }
   if (photoRows) y += photoRows * (thumbH + 12) + 24;
-  // 标签（按频次降序，频次橙色）
-  if (agg.tags.length) {
+  // 知识、错因、习惯三个维度分别绘制频次条形图。
+  const dimensionMeta = [['knowledge', '知识标签'], ['reason', '错因分析'], ['habit', '习惯表现']];
+  dimensionMeta.forEach(([key, title]) => {
+    const rows = agg.dims[key];
+    if (!rows.length) return;
     ctx.textAlign = 'left'; ctx.font = '700 30px sans-serif'; ctx.fillStyle = '#1A1D2E';
-    ctx.fillText('错题标签', pad, y + 30); y += 56;
-    ctx.font = '28px sans-serif';
-    let x = pad, ly = y + 34;
-    agg.tags.forEach(([t, c]) => {
-      const text = t + (c > 1 ? ' ×' + c : '');
-      const w = ctx.measureText(text).width + 36;
-      if (x + w > W - pad) { x = pad; ly += 64; }
-      ctx.fillStyle = '#F0F0FE'; ctx.beginPath(); ctx.roundRect(x, ly - 30, w, 52, 26); ctx.fill();
-      ctx.fillStyle = '#4255FF'; ctx.fillText(t, x + 18, ly + 6);
-      if (c > 1) { ctx.fillStyle = '#F5842E'; ctx.font = '700 28px sans-serif'; ctx.fillText(' ×' + c, x + 18 + ctx.measureText(t).width, ly + 6); ctx.font = '28px sans-serif'; }
-      x += w + 16;
+    ctx.fillText(title, pad, y + 30); y += 62;
+    const max = Math.max(...rows.map((row) => row.count));
+    rows.forEach((row) => {
+      ctx.font = '28px sans-serif'; ctx.fillStyle = '#3A3F52';
+      ctx.fillText(row.name, pad, y + 22);
+      ctx.fillStyle = '#F0F0FE'; ctx.beginPath(); ctx.roundRect(pad + 250, y, W - pad * 2 - 330, 28, 14); ctx.fill();
+      ctx.fillStyle = '#4255FF'; ctx.beginPath(); ctx.roundRect(pad + 250, y, (W - pad * 2 - 330) * row.count / max, 28, 14); ctx.fill();
+      ctx.fillStyle = '#F5842E'; ctx.font = '700 28px sans-serif'; ctx.fillText('×' + row.count, W - pad - 60, y + 24);
+      y += 52;
     });
-    y = ly + 64;
-  }
+    y += 18;
+  });
   // 教师评语段落
   if (commentLines.length) {
     ctx.textAlign = 'left'; ctx.font = '700 30px sans-serif'; ctx.fillStyle = '#1A1D2E';
@@ -178,8 +193,29 @@ function WechatShare({ cardTitle, cardDesc, onDone, onClose }) {
   );
 }
 
+function DimensionBars({ dims }) {
+  const groups = [['knowledge', '知识标签'], ['reason', '错因分析'], ['habit', '习惯表现']];
+  return groups.map(([key, title]) => {
+    const rows = dims[key];
+    if (!rows.length) return null;
+    const max = Math.max(...rows.map((row) => row.count));
+    return (
+      <div key={key} style={{ marginTop: 12 }}>
+        <div className="t2" style={{ marginBottom: 8 }}>{title}</div>
+        {rows.map((row) => (
+          <div key={row.name} style={{ display: 'grid', gridTemplateColumns: 'minmax(76px,auto) 1fr 34px', alignItems: 'center', gap: 8, marginBottom: 8, fontSize: 12 }}>
+            <span>{row.name}</span>
+            <span style={{ height: 8, borderRadius: 8, background: 'var(--soft)', overflow: 'hidden' }}><span style={{ display: 'block', height: '100%', width: (row.count * 100 / max) + '%', background: 'var(--brand)', borderRadius: 8 }} /></span>
+            <span style={{ color: 'var(--accent)', fontWeight: 700 }}>×{row.count}</span>
+          </div>
+        ))}
+      </div>
+    );
+  });
+}
+
 // 转发展示的海报：合并好的作业原图 + 标签 + 评语 + 底部二维码
-function ForwardPoster({ title, subtitle, days, confirmText = '确认转发', onConfirm, onClose, studentId }) {
+function ForwardPoster({ title, subtitle, days, confirmText = '确认转发', onConfirm, onClose, studentId, showAllDimensions = false }) {
   const agg = useMemo(() => aggregate(days), [days]);
   return (
     <div className="overlay"><div className="sheet" style={{ textAlign: 'left' }}>
@@ -190,13 +226,15 @@ function ForwardPoster({ title, subtitle, days, confirmText = '确认转发', on
         </div>
         <div style={{ padding: '0 14px 14px' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 6 }}>
-            {Array.from({ length: agg.photoTotal }).map((_, n) => <div key={n} className="photo">作业图</div>)}
+            {agg.photoUrls.length
+              ? agg.photoUrls.map((url, index) => <img key={url.slice(-24) + index} src={url} alt="作业照片" className="photo" style={{ width: '100%', objectFit: 'cover' }} />)
+              : Array.from({ length: agg.photoTotal }).map((_, index) => <div key={index} className="photo">作业图</div>)}
           </div>
-          {agg.tags.length > 0 && (
+          {showAllDimensions ? <DimensionBars dims={agg.dims} /> : (agg.tags.length > 0 && (
             <div style={{ marginTop: 10 }}>
-              {agg.tags.map(([t, c]) => <span key={t} className="chip on">{t}{c > 1 ? ' ×' + c : ''}</span>)}
+              {agg.tags.map(([tag, count]) => <span key={tag} className="chip on">{tag}{count > 1 ? ' ×' + count : ''}</span>)}
             </div>
-          )}
+          ))}
           {agg.commentParagraph && (
             <div style={{ marginTop: 10, padding: 10, background: 'var(--soft)', borderRadius: 10, fontSize: 13, lineHeight: 1.6 }}>{agg.commentParagraph}</div>
           )}
@@ -228,12 +266,9 @@ export default function Weekly() {
   const [reportDays, setReportDays] = useState(null); // 已生成的周报数据
 
   useEffect(() => {
-    // 数据源：按天明细接口（近 7 日照片/标签/评语聚合）
+    // 与小程序最终版一致：按天读取照片、三维标签和教师评语。
     request('/teacher/weekly-reports/' + id + '/days').then((res) => {
-      request('/students').then((rows) => {
-        const s = rows.find((r) => r.id === Number(id));
-        setData({ name: s ? s.name : '学生', week: '本周', days: res.days || [] });
-      }).catch(() => setData({ name: '学生', week: '本周', days: res.days || [] }));
+      setData({ name: res.name || '学生', week: '本周', days: res.days || [] });
     }).catch(() => setData(null));
   }, [id]);
 
@@ -277,7 +312,9 @@ export default function Weekly() {
                   </div>
                   {it.photos > 0 && (
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 8, marginTop: 10 }}>
-                      {Array.from({ length: it.photos }).map((_, n) => <div key={n} className="photo">作业图</div>)}
+                      {(it.photoUrls || []).length
+                        ? it.photoUrls.map((url, index) => <img key={url.slice(-24) + index} src={url} alt={d.date + SUBJ[it.subject] + '作业'} className="photo" style={{ width: '100%', objectFit: 'cover' }} />)
+                        : Array.from({ length: it.photos }).map((_, index) => <div key={index} className="photo">作业图</div>)}
                     </div>
                   )}
                   {it.tags.length > 0 && (
@@ -351,11 +388,12 @@ export default function Weekly() {
       {reportDays && (
         <ForwardPoster
           title="周报已生成"
-          subtitle={`${data?.name || ''} · ${reportDays[0].date.replace(/ .*/, '')} 至 ${reportDays[reportDays.length - 1].date.replace(/ .*/, '')}`}
+          subtitle={`${data?.name || ''} · ${reportDays[reportDays.length - 1].date.replace(/ .*/, '')} 至 ${reportDays[0].date.replace(/ .*/, '')}`}
           days={reportDays}
+          showAllDimensions
           confirmText="保存周报图"
           onConfirm={(agg) => {
-            savePosterImage(data?.name || '学生', reportDays[0].date.replace(/ .*/, '') + '至' + reportDays[reportDays.length - 1].date.replace(/ .*/, ''), agg);
+            savePosterImage(data?.name || '学生', reportDays[reportDays.length - 1].date.replace(/ .*/, '') + '至' + reportDays[0].date.replace(/ .*/, ''), agg);
             alert('周报图已保存至系统相册');
             setReportDays(null);
           }}
