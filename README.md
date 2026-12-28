@@ -4,8 +4,8 @@
 
 ## 网页链接
 
-- [智迹教师端](https://katelynlam33.github.io/zhiji-demo/teacher/)：直接进入教师工作台，可体验拍照打卡、学生管理、周报等功能。
-- [智迹管理端](https://katelynlam33.github.io/zhiji-demo/admin/)：直接进入管理工作台，可体验周报审核、标签字典、交叉校准等功能。
+- [智迹教师端](https://katelynlam33.github.io/zhiji-miniprogram/teacher/)：直接进入教师工作台，可体验拍照打卡、学生管理、周报等功能。
+- [智迹管理端](https://katelynlam33.github.io/zhiji-miniprogram/admin/)：直接进入管理工作台，可体验周报审核、标签字典、交叉校准等功能。
 
 ## 本地运行
 
